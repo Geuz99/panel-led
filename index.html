@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Panel LED</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Panel LED">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<!--
+  Panel LED 64 x 48 para iPad 4 (iOS 10.3.3, Safari 10).
+  Sin librerias. Reglas para que siga funcionando en iOS 10:
+  nada de ?.  ??  {...objeto}  catch sin parametro, ni "gap" en flexbox.
+
+  Parametros utiles para probar:
+    ?hora=18:10      finge esa hora
+    ?clima=tormenta  despejado | nubes | nublado | niebla | lluvia | tormenta | nieve
+    ?cara=1          0 paisaje, 1 clima, 2 reloj, 3 dibujo
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #050608; overflow: hidden; }
+  body {
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; color: #e9ebf2;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #marco { position: absolute; overflow: hidden; }
+  #marco canvas.capa { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+  #malla { pointer-events: none; }
+
+  #barra {
+    position: absolute; left: 0; right: 0; bottom: 0; display: flex; background: #0c0e14;
+    transform: translateY(101%); visibility: hidden;
+    transition: transform .22s ease-out, visibility 0s linear .22s;
+  }
+  #barra.visible { transform: none; visibility: visible; transition: transform .22s ease-out; }
+  #barra button {
+    flex: 1 1 0; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent;
+    color: #a4abbd; font: 500 13px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    -webkit-appearance: none; cursor: pointer; white-space: nowrap;
+  }
+  #barra button canvas { width: 36px; height: 36px; margin-bottom: 8px; display: block; }
+  #barra button.activa { color: #ffc65c; background: #191c26; }
+  button:focus, input:focus, select:focus { outline: 2px solid #ffc65c; outline-offset: -2px; }
+
+  #ajustes { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(5,6,8,.82); display: none;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #ajustes.visible { display: block; }
+  #hoja { box-sizing: border-box; width: 92%; max-width: 520px; margin: 32px auto; padding: 24px 28px 28px; background: #14171f; border-radius: 6px; }
+  #hoja h1 { font-size: 22px; margin: 0 0 20px; font-weight: 600; }
+  .fila { margin-bottom: 20px; }
+  .fila label, .fila .rotulo { display: block; font-size: 15px; color: #a4abbd; margin-bottom: 8px; }
+  .linea { display: flex; }
+  input[type=text], select {
+    box-sizing: border-box; width: 100%; height: 46px; font-size: 17px; font-family: inherit; color: #e9ebf2; background: #0a0c11;
+    border: 1px solid #333a4b; border-radius: 4px; padding: 0 12px; -webkit-appearance: none; margin: 0;
+    -webkit-user-select: text; user-select: text;
+  }
+  .boton { height: 46px; padding: 0 18px; border: 0; border-radius: 4px; background: #2a3040; color: #e9ebf2; font: 600 16px/1 -apple-system, "Helvetica Neue", Arial, sans-serif; cursor: pointer; -webkit-appearance: none; }
+  .linea .boton { margin-left: 8px; }
+  .boton.principal { background: #ffc65c; color: #1b1405; width: 100%; }
+  #resultados button { display: block; width: 100%; text-align: left; margin-top: 8px; font-weight: 400; }
+  #estado { font-size: 14px; line-height: 1.45; color: #a4abbd; margin: 8px 0 0; }
+  #colores { display: flex; }
+  #colores button { flex: 1 1 0; height: 44px; margin-right: 8px; border: 2px solid transparent; border-radius: 4px; padding: 0; cursor: pointer; -webkit-appearance: none; }
+  #colores button:last-child { margin-right: 0; }
+  #colores button.activa { border-color: #fff; }
+  .nota { font-size: 13px; line-height: 1.5; color: #8d95a8; margin: 20px 0 0; }
+  .nota a { color: #b9c2d8; }
+  @media (prefers-reduced-motion: reduce) { #barra, #barra.visible { transition: none; } }
+</style>
+</head>
+<body>
+<div id="marco">
+  <canvas id="leds" class="capa" role="img" aria-label="Pantalla de LEDs con reloj, clima y dibujo"></canvas>
+  <canvas id="malla" class="capa" aria-hidden="true"></canvas>
+  <div id="barra" role="toolbar" aria-label="Menú del panel"></div>
+</div>
+
+<div id="ajustes" role="dialog" aria-label="Ajustes">
+  <div id="hoja">
+    <h1>Ajustes</h1>
+    <form class="fila" id="formCiudad">
+      <label for="ciudad">Ciudad para el clima</label>
+      <div class="linea"><input type="text" id="ciudad" autocomplete="off" autocorrect="off"><button class="boton" type="submit">Buscar</button></div>
+      <div id="resultados"></div>
+      <p id="estado"></p>
+    </form>
+    <div class="fila"><span class="rotulo">Color del reloj grande</span><div id="colores"></div></div>
+    <div class="fila"><label for="formato">Formato de hora</label>
+      <select id="formato"><option value="12">12 horas</option><option value="24">24 horas</option></select></div>
+    <div class="fila"><label for="noche">Bajar el brillo de 10 p. m. a 6 a. m.</label>
+      <select id="noche"><option value="1">Sí</option><option value="0">No</option></select></div>
+    <div class="fila"><label for="prueba">Clima en pantalla</label>
+      <select id="prueba">
+        <option value="">El real</option><option value="despejado">Prueba: despejado</option><option value="nubes">Prueba: algo nublado</option>
+        <option value="nublado">Prueba: nublado</option><option value="niebla">Prueba: neblina</option><option value="lluvia">Prueba: lluvia</option>
+        <option value="tormenta">Prueba: tormenta</option><option value="nieve">Prueba: nieve</option>
+      </select></div>
+    <button class="boton principal" id="cerrar" type="button">Listo</button>
+    <p class="nota">Datos del clima: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, licencia CC BY 4.0.</p>
+  </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+/* ================= Matriz ================= */
+var W = 64, H = 48, PISO = 41;           // las filas 41..47 son la franja de texto
+var $ = function (id) { return document.getElementById(id); };
+var marco = $('marco'), leds = $('leds'), malla = $('malla'), barra = $('barra');
+var ctx = leds.getContext('2d');
+var mini = document.createElement('canvas'); mini.width = W; mini.height = H;
+var mctx = mini.getContext('2d');
+var img = mctx.createImageData(W, H), buf = img.data;
+var paso = 16;
+var APAGADO = [13, 15, 21];
+
+function px(x, y, c, a) {
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  var i = (y * W + x) * 4;
+  if (a === undefined || a >= 1) { buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; }
+  else { buf[i] += (c[0] - buf[i]) * a; buf[i + 1] += (c[1] - buf[i + 1]) * a; buf[i + 2] += (c[2] - buf[i + 2]) * a; }
+}
+function caja(x, y, w, h, c, a) { for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) px(x + i, y + j, c, a); }
+function limpiar() { for (var i = 0; i < buf.length; i += 4) { buf[i] = APAGADO[0]; buf[i + 1] = APAGADO[1]; buf[i + 2] = APAGADO[2]; buf[i + 3] = 255; } }
+function mezcla(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function lim(v, a, b) { return v < a ? a : v > b ? b : v; }
+
+function medir() {
+  var w = window.innerWidth, h = window.innerHeight;
+  paso = Math.max(4, Math.floor(Math.min(w / W, h / H)));
+  var cw = W * paso, ch = H * paso;
+  marco.style.width = cw + 'px'; marco.style.height = ch + 'px';
+  marco.style.left = Math.floor((w - cw) / 2) + 'px'; marco.style.top = Math.floor((h - ch) / 2) + 'px';
+  leds.width = cw; leds.height = ch;
+  ctx.imageSmoothingEnabled = false; ctx.webkitImageSmoothingEnabled = false;
+  barra.style.height = Math.max(64, 7 * paso) + 'px';
+  // La malla se dibuja una sola vez: tapa todo menos el hueco redondeado de cada LED.
+  var d = Math.min(2, window.devicePixelRatio || 1), p = paso * d, m = p * 0.09, r = p * 0.26, l = p - 2 * m;
+  malla.width = cw * d; malla.height = ch * d;
+  var g = malla.getContext('2d');
+  g.fillStyle = 'rgba(5,6,8,.84)'; g.fillRect(0, 0, malla.width, malla.height);
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000';
+  for (var y = 0; y < H; y++) {
+    g.beginPath();
+    for (var x = 0; x < W; x++) {
+      var a = x * p + m, b = y * p + m;
+      g.moveTo(a + r, b); g.arcTo(a + l, b, a + l, b + l, r); g.arcTo(a + l, b + l, a, b + l, r);
+      g.arcTo(a, b + l, a, b, r); g.arcTo(a, b, a + l, b, r); g.closePath();
+    }
+    g.fill();
+  }
+}
+
+/* ================= Letras de pixeles ================= */
+// Cada letra: ancho y cinco filas en binario.
+var F = {};
+function letra(k, w, f) { F[k] = [w, f]; }
+'0:75557 1:26227 2:71747 3:71317 4:55711 5:74717 6:74757 7:71111 8:75757 9:75717 A:25755 B:65656 C:34443 D:65556 E:74647 F:74644 G:34553 H:55755 I:72227 J:11152 K:55655 L:44447 O:25552 P:65644 Q:25563 R:65655 S:34216 T:72222 U:55557 V:55552 X:55255 Y:55222 Z:71247 %:51245 °:25200 -:00700 /:11244'.split(' ').forEach(function (s) {
+  letra(s[0], 3, s.slice(2).split('').map(Number));
+});
+letra('M', 5, [17, 27, 21, 17, 17]); letra('W', 5, [17, 17, 21, 27, 17]); letra('N', 4, [9, 13, 11, 9, 9]);
+letra(' ', 2, [0, 0, 0, 0, 0]); letra(':', 1, [0, 1, 0, 1, 0]); letra('.', 1, [0, 0, 0, 0, 1]);
+var TILDE = { 'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U', 'Ñ': 'N' };
+
+function ancho(t) { var n = 0; for (var i = 0; i < t.length; i++) { var g = F[TILDE[t[i]] || t[i]]; if (g) n += g[0] + 1; } return n - 1; }
+function texto(t, x, y, c) {
+  t = t.toUpperCase();
+  for (var i = 0; i < t.length; i++) {
+    var b = TILDE[t[i]], g = F[b || t[i]];
+    if (!g) continue;
+    for (var j = 0; j < 5; j++) for (var k = 0; k < g[0]; k++) if (g[1][j] >> (g[0] - 1 - k) & 1) px(x + k, y + j, c);
+    if (b) { if (b === 'N') { px(x + 1, y - 2, c); px(x + 2, y - 2, c); } else { px(x + 1, y - 2, c); px(x + 2, y - 2, c); } }
+    x += g[0] + 1;
+  }
+}
+// Numeros grandes: cada celda crece "s" veces y se recortan las esquinas exteriores.
+function celdas(ch, x, y, s, fn) {
+  var g = F[ch]; if (!g) return;
+  var on = function (k, j) { return k >= 0 && j >= 0 && k < g[0] && j < 5 && (g[1][j] >> (g[0] - 1 - k) & 1); };
+  for (var j = 0; j < 5; j++) for (var k = 0; k < g[0]; k++) {
+    if (!on(k, j)) continue;
+    for (var b = 0; b < s; b++) for (var a = 0; a < s; a++) {
+      if (s > 2 && ((a === 0 && b === 0 && !on(k - 1, j) && !on(k, j - 1)) || (a === s - 1 && b === 0 && !on(k + 1, j) && !on(k, j - 1)) ||
+          (a === 0 && b === s - 1 && !on(k - 1, j) && !on(k, j + 1)) || (a === s - 1 && b === s - 1 && !on(k + 1, j) && !on(k, j + 1)))) continue;
+      fn(x + k * s + a, y + j * s + b);
+    }
+  }
+}
+function anchoGrande(t, s, sep) { var n = 0; for (var i = 0; i < t.length; i++) n += F[t[i]][0] * s + sep; return n - sep; }
+function grande(t, x, y, s, sep, fn) { for (var i = 0; i < t.length; i++) { celdas(t[i], x, y, s, fn); x += F[t[i]][0] * s + sep; } }
+
+/* ================= Memoria y hora ================= */
+function leer(k, d) { try { var v = JSON.parse(localStorage.getItem('panel.' + k)); return v === null ? d : v; } catch (e) { return d; } }
+function guardar(k, v) { try { localStorage.setItem('panel.' + k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento: sigue en memoria */ } }
+function param(n) { var m = new RegExp('[?&]' + n + '=([^&]*)').exec(location.search); return m ? decodeURIComponent(m[1]) : null; }
+
+var cfg = {
+  lugar: leer('lugar', { n: 'Ciudad de Guatemala', lat: 14.6349, lon: -90.5069 }),
+  formato: leer('formato', '12'), noche: leer('noche', '1'), color: leer('color', 0), brillo: leer('brillo', 1),
+  prueba: param('clima') || '', cara: lim(parseInt(param('cara') !== null ? param('cara') : leer('cara', 0), 10) || 0, 0, 3)
+};
+var desfase = 0;
+(function () {
+  var h = /^(\d{1,2}):(\d{2})$/.exec(param('hora') || '');
+  if (h) { var d = new Date(); d.setHours(+h[1], +h[2], 0, 0); desfase = d - new Date(); }
+})();
+function ahora() { return new Date(Date.now() + desfase); }
+var DIAS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
+var MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+function dos(n) { return n < 10 ? '0' + n : '' + n; }
+function horaTexto(min) {
+  min = ((min % 1440) + 1440) % 1440;
+  var h = Math.floor(min / 60), m = Math.floor(min % 60);
+  if (cfg.formato === '12') h = h % 12 || 12; else h = dos(h);
+  return h + ':' + dos(m);
+}
+
+/* ================= Clima (Open-Meteo) ================= */
+var clima = null, errorClima = false, proximo = null;
+var NOMBRES = { despejado: 'DESPEJADO', nubes: 'ALGO NUBLADO', nublado: 'NUBLADO', niebla: 'NEBLINA', llovizna: 'LLOVIZNA', lluvia: 'LLUVIA', nieve: 'NIEVE', tormenta: 'TORMENTA' };
+function tipo(c) {
+  if (c <= 1) return 'despejado'; if (c === 2) return 'nubes'; if (c === 3) return 'nublado'; if (c <= 48) return 'niebla';
+  if (c <= 57) return 'llovizna'; if (c <= 67) return 'lluvia'; if (c <= 77) return 'nieve'; if (c <= 82) return 'lluvia'; if (c <= 86) return 'nieve';
+  return 'tormenta';
+}
+function pedir(url, bien, mal) {
+  var r = new XMLHttpRequest(); r.open('GET', url); r.timeout = 12000;
+  r.onload = function () { var j; try { if (r.status !== 200) throw 0; j = JSON.parse(r.responseText); } catch (e) { return mal(); } bien(j); };
+  r.onerror = r.ontimeout = mal; r.send();
+}
+// Primero pregunta al servidor local (server.py); si no existe, va directo a Open-Meteo.
+function consultar(local, directo, valido, bien, mal) {
+  var directa = function () { pedir(directo, function (j) { if (valido(j)) bien(j); else mal(); }, mal); };
+  if (location.protocol.indexOf('http') !== 0) return directa();
+  pedir(local, function (j) { if (valido(j)) bien(j); else directa(); }, directa);
+}
+var hm = function (s) { return +s.slice(11, 13) * 60 + (+s.slice(14, 16)); };
+function cargarClima() {
+  clearTimeout(proximo);
+  var l = cfg.lugar, q = 'latitude=' + l.lat + '&longitude=' + l.lon;
+  consultar('api/clima?' + q,
+    'https://api.open-meteo.com/v1/forecast?' + q + '&current=temperature_2m,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2',
+    function (j) { return j && j.current && j.hourly && j.daily; },
+    function (j) {
+      if (l !== cfg.lugar) return;
+      clima = { t: j.current.temperature_2m, tipo: tipo(j.current.weather_code), max: j.daily.temperature_2m_max[0], min: j.daily.temperature_2m_min[0],
+        sale: hm(j.daily.sunrise[0]), pone: hm(j.daily.sunset[0]), horas: j.hourly, zona: j.utc_offset_seconds, visto: Date.now(), lugar: l.n };
+      errorClima = false; guardar('clima', clima); proximo = setTimeout(cargarClima, 15 * 60000); pintarEstado();
+    },
+    function () { if (l !== cfg.lugar) return; errorClima = true; proximo = setTimeout(cargarClima, 60000); pintarEstado(); });
+}
+function datos() { return clima && Date.now() - clima.visto < 3 * 3600000 ? clima : null; }  // mas de 3 h: ya no se muestra
+function cielo() { if (cfg.prueba) return cfg.prueba; var d = datos(); return d ? d.tipo : 'despejado'; }
+function grados(v) { return Math.round(v) + '°'; }
+function proximasHoras() {
+  var d = datos(); if (!d) return [];
+  var k = new Date(Date.now() + d.zona * 1000).toISOString().slice(0, 13), n = 0, r = [];
+  while (n < d.horas.time.length && d.horas.time[n].slice(0, 13) < k) n++;
+  for (var i = n; i < n + 12 && i < d.horas.time.length; i++)
+    r.push({ h: +d.horas.time[i].slice(11, 13), t: d.horas.temperature_2m[i], p: d.horas.precipitation_probability[i] || 0, k: tipo(d.horas.weather_code[i]) });
+  return r;
+}
+
+/* ================= Franja inferior ================= */
+function franja(fondo, izq, der, c1, c2) {
+  if (fondo) caja(0, PISO, W, 7, fondo);
+  texto(izq, 2, PISO + 1, c1); if (der) texto(der, W - 2 - ancho(der), PISO + 1, c2);
+}
+function fecha(d) { return DIAS[d.getDay()] + ' ' + d.getDate() + ' ' + MESES[d.getMonth()]; }
+function tempCorta() { var d = datos(); return cfg.prueba ? 'PRUEBA' : d ? grados(d.t) : ''; }
+
+/* ================= 0. Paisaje ================= */
+// La escena sigue la hora real y la salida y puesta del sol del lugar.
+var LUZ = {
+  noche: { a: [8, 11, 42], b: [58, 72, 150], m1: [16, 20, 54], m2: [28, 35, 84], s: [8, 11, 24] },
+  alba: { a: [58, 62, 128], b: [255, 158, 118], m1: [62, 46, 92], m2: [104, 74, 122], s: [24, 26, 40] },
+  dia: { a: [28, 104, 206], b: [138, 204, 244], m1: [34, 82, 92], m2: [66, 124, 142], s: [18, 46, 38] },
+  ocaso: { a: [70, 40, 116], b: [255, 116, 62], m1: [62, 28, 76], m2: [112, 50, 98], s: [26, 18, 36] }
+};
+function luz(min, sale, pone) {
+  var p = [[0, 'noche'], [sale - 60, 'noche'], [sale + 5, 'alba'], [sale + 90, 'dia'], [pone - 90, 'dia'], [pone - 5, 'ocaso'], [pone + 60, 'noche'], [1441, 'noche']];
+  for (var i = 1; i < p.length; i++) if (min < p[i][0]) {
+    var t = lim((min - p[i - 1][0]) / (p[i][0] - p[i - 1][0]), 0, 1), A = LUZ[p[i - 1][1]], B = LUZ[p[i][1]], r = {};
+    for (var k in A) r[k] = mezcla(A[k], B[k], t);
+    return r;
+  }
+  return LUZ.noche;
+}
+// Alturas de los volcanes: uno grande a la derecha y dos gemelos a la izquierda.
+var cono = function (x, cx, cima, boca, pend) { var d = Math.abs(x - cx); return cima + (d <= boca ? 0 : Math.pow(d - boca, 0.92) * pend); };
+var mGrande = [], mGemelos = [];
+for (var i0 = 0; i0 < W; i0++) { mGrande.push(Math.round(cono(i0, 46, 19, 2, 1.02))); mGemelos.push(Math.round(Math.min(cono(i0, 9, 25, 1, .9), cono(i0, 19, 27, 1, 1.0)))); }
+var CASAS = [[3, 5], [11, 4], [18, 6], [29, 5], [37, 4], [52, 5], [59, 4]];
+var luces = true;
+var estrellas = []; for (var i1 = 0; i1 < 34; i1++) estrellas.push([(i1 * 37 + 11) % 64, (i1 * 23 + (i1 % 5) * 7) % 30, i1 * 1.7]);
+var nubes = []; for (var i2 = 0; i2 < 6; i2++) nubes.push({ x: (i2 * 27) % 78 - 8, y: [3, 17, 10, 1, 22, 13][i2], v: .03 + (i2 % 3) * .018, f: i2 % 2 });
+var NUBE = [['...####....', '.#########.', '###########'], ['..###...', '.######.', '########']];
+var gotas = []; for (var i3 = 0; i3 < 30; i3++) gotas.push([Math.random() * W, Math.random() * PISO, .8 + Math.random() * .5]);
+var chispas = [], aves = [], fugaz = null, rayo = null, humo = [];
+var arrastre = null;                  // minutos que el dedo adelanta o atrasa el cielo
+
+var TRAMA = [0, .5, .75, .25];
+function paisaje(d, n) {
+  var min = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60, real = arrastre === null;
+  if (!real) min = ((min + arrastre) % 1440 + 1440) % 1440;
+  var c = datos(), sale = c ? c.sale : 380, pone = c ? c.pone : 1065, k = cielo(), L = luz(min, sale, pone);
+  var gris = { despejado: 0, nubes: .1, nublado: .55, niebla: .5, llovizna: .5, lluvia: .62, tormenta: .75, nieve: .5 }[k] || 0;
+  var esDia = min > sale && min < pone;
+  var opaco = function (v, f) { var g = (v[0] + v[1] + v[2]) / 3 * (1 - .3 * gris); return mezcla(v, [g * .92, g * .98, g * 1.1], gris * f); };
+  var A = opaco(L.a, 1), B = opaco(L.b, 1), x, y, i;
+  // cielo en siete tonos con trama
+  var tonos = []; for (i = 0; i < 7; i++) tonos.push(mezcla(A, B, i / 6));
+  for (y = 0; y < PISO; y++) { var v = y / 36 * 6; for (x = 0; x < W; x++) px(x, y, tonos[lim(Math.floor(v + TRAMA[(y & 1) * 2 + (x & 1)]), 0, 6)]); }
+  var osc = lim(1 - (A[0] + A[1] + A[2]) / 200, 0, 1) * (1 - gris);
+  if (osc > .05) for (i = 0; i < estrellas.length; i++) { var e = estrellas[i]; px(e[0], e[1], [255, 250, 225], osc * (.45 + .4 * Math.sin(n / 9 + e[2]))); }
+  // sol o luna
+  var f = esDia ? (min - sale) / (pone - sale) : ((min - pone + 1440) % 1440) / (1440 - pone + sale);
+  var sx = 3 + f * 58, sy = 34 - Math.sin(f * Math.PI) * 27;
+  if (gris < .6) for (y = -5; y <= 5; y++) for (x = -5; x <= 5; x++) {
+    var r = Math.sqrt(x * x + y * y);
+    if (esDia) { if (r <= 3.4) px(sx + x, sy + y, [255, 226, 128]); else if (r <= 5) px(sx + x, sy + y, [255, 214, 120], .28); }
+    else if (r <= 3.3 && Math.sqrt((x - 1.8) * (x - 1.8) + (y + 1) * (y + 1)) > 2.7) px(sx + x, sy + y, [240, 238, 214]);
+  }
+  if (fugaz) { for (i = 0; i < 7; i++) px(fugaz.x - i * 1.4, fugaz.y - i * .6, [255, 255, 240], 1 - i / 7); fugaz.x += 1.9; fugaz.y += .8; if (fugaz.x > 74) fugaz = null; }
+  // volcanes
+  var m1 = opaco(L.m1, .8), m2 = opaco(L.m2, .8), claro = mezcla(m1, B, .2), claro2 = mezcla(m2, B, .16);
+  for (x = 0; x < W; x++) {
+    for (y = mGemelos[x]; y < PISO; y++) px(x, y, (x < 9 || (x > 13 && x < 19)) ? claro2 : m2);
+    for (y = mGrande[x]; y < PISO; y++) px(x, y, x + ((y * 7) % 3) - 1 < 46 ? claro : m1);
+  }
+  // humo del volcan pequeno y lava al tocarlo
+  if (n % 14 === 0 && humo.length < 9) humo.push({ x: 19, y: 25, v: 0 });
+  humo = humo.filter(function (h) { h.v++; h.y -= .1; h.x += .06 + h.v * .0009; px(h.x, h.y, mezcla(B, [235, 230, 235], .5), .62 - h.v / 150); if (h.v > 25) px(h.x + 1, h.y, mezcla(B, [235, 230, 235], .5), .45 - h.v / 200); return h.v < 90; });
+  if (chispas.length) { px(45, 19, [255, 170, 60]); px(46, 19, [255, 220, 120]); px(47, 19, [255, 170, 60]); }
+  chispas = chispas.filter(function (s) {
+    s.x += s.vx; s.y += s.vy; s.vy += .055; s.v++;
+    var suelo = mGrande[lim(Math.round(s.x), 0, W - 1)];
+    if (s.y >= suelo && s.vy > 0) { s.y = suelo; s.vx *= .5; s.vy = .25; s.x += s.x < 46 ? -.18 : .18; }
+    px(s.x, s.y, mezcla([255, 214, 96], [196, 34, 20], lim(s.v / 50, 0, 1)), lim(2 - s.v / 45, 0, 1)); return s.v < 90 && s.y < 38;
+  });
+  // nubes
+  var cuantas = { despejado: 0, nubes: 3, nublado: 6, llovizna: 5, lluvia: 6, tormenta: 6, nieve: 5, niebla: 2 }[k] || 0;
+  var cn = opaco(mezcla(B, [255, 255, 255], esDia ? .72 : .14), k === 'tormenta' ? 1 : .6); if (k === 'tormenta') cn = mezcla(cn, [30, 34, 54], .72);
+  for (i = 0; i < cuantas; i++) {
+    var u = nubes[i], z = NUBE[u.f]; u.x += u.v; if (u.x > 70) u.x = -14;
+    for (y = 0; y < 3; y++) for (x = 0; x < z[y].length; x++) if (z[y][x] === '#') px(u.x + x, u.y + y, y === 2 ? mezcla(cn, A, .3) : cn, .92);
+  }
+  aves = aves.filter(function (a) { a.x += .42; a.y -= .03; var al = Math.floor((n + a.f) / 3) % 2; px(a.x, a.y, [24, 26, 40]); px(a.x - 1, a.y - al, [24, 26, 40]); px(a.x + 1, a.y - al, [24, 26, 40]); return a.x < 70; });
+  // suelo, pinos y casas
+  var s = opaco(L.s, .6);
+  for (x = 0; x < W; x++) { var alto = 38 + Math.round(Math.sin(x / 7) * .8 + Math.sin(x / 3.1) * .4); caja(x, alto, 1, H - alto, s); }
+  [[8, 35], [24, 34], [26, 36], [34, 35], [45, 35], [48, 34], [57, 35]].forEach(function (p) { px(p[0], p[1], s); caja(p[0] - 1, p[1] + 1, 3, 1, s); px(p[0], p[1] + 2, s); caja(p[0] - 1, p[1] + 3, 3, 2, s); });
+  var pared = mezcla(s, [255, 240, 220], esDia ? .32 : .1), techo = mezcla(s, [190, 70, 50], esDia ? .7 : .22), cae = luz(min, sale, pone).a, prende = luces && (cae[2] < 120 || gris > .55);
+  CASAS.forEach(function (q) {
+    caja(q[0], 37, q[1], 3, pared); caja(q[0], 36, q[1], 1, techo);
+    px(q[0] + 1, 38, prende ? [255, 200, 92] : mezcla(pared, [0, 0, 0], .45)); if (q[1] > 4) px(q[0] + 3, 38, prende ? [255, 178, 70] : mezcla(pared, [0, 0, 0], .45));
+  });
+  // lluvia, nieve, neblina, rayos
+  if (k === 'lluvia' || k === 'tormenta' || k === 'llovizna') for (i = 0; i < (k === 'llovizna' ? 12 : 30); i++) { var g = gotas[i]; g[1] += g[2] * 1.7; g[0] -= .3; if (g[1] > PISO) { g[1] = 0; g[0] = Math.random() * 74; } px(g[0], g[1], [150, 196, 255], .75); if (k !== 'llovizna') px(g[0], g[1] - 1, [150, 196, 255], .35); }
+  if (k === 'nieve') for (i = 0; i < 26; i++) { var w = gotas[i]; w[1] += w[2] * .28; if (w[1] > PISO) { w[1] = 0; w[0] = Math.random() * W; } px(w[0] + Math.sin(n / 12 + i) * 1.2, w[1], [240, 246, 255], .9); }
+  if (k === 'niebla') for (y = 24; y < PISO; y++) { var d0 = .3 + .22 * Math.sin(y * .9 + n / 40); for (x = 0; x < W; x++) px(x, y, mezcla(B, [220, 224, 232], .45), lim(d0 + .15 * Math.sin(x / 8 + n / 30 + y), 0, .7)); }
+  if (k === 'tormenta' && !rayo && Math.random() < .011) lanzarRayo(6 + Math.random() * 52);
+  if (rayo) { if (rayo.v === 0) caja(0, 0, W, PISO, [190, 200, 255], .22); rayo.p.forEach(function (q) { px(q[0], q[1], [255, 248, 190], 1 - rayo.v / 6); }); if (++rayo.v > 5) rayo = null; }
+  // hora
+  var t = horaTexto(min), a0 = Math.floor((W - anchoGrande(t, 2, 2)) / 2), som = mezcla(A, [0, 0, 0], .62);
+  if (real && d.getSeconds() % 2) t = t.replace(':', ' ');
+  var pinta = function (dx, dy, c) { var X = a0; for (var q = 0; q < t.length; q++) { var es = t[q] === ' ' && q > 0; if (!es) celdas(t[q], X + dx, 5 + dy, 2, function (a, b) { px(a, b, c); }); X += (es ? 1 : F[t[q]][0]) * 2 + 2; } };
+  pinta(1, 1, som); pinta(1, 0, som); pinta(0, 1, som); pinta(0, 0, real ? [255, 255, 255] : [255, 206, 92]);
+  franja(null, cfg.prueba ? DIAS[d.getDay()] + ' ' + d.getDate() : fecha(d), tempCorta(), [228, 232, 242], [255, 206, 92]);
+}
+function lanzarRayo(x) { var p = [], y; for (y = 4; y < 36; y++) { x += Math.round(Math.random() * 2 - 1); p.push([x, y]); if (y % 9 === 0) p.push([x + 1, y], [x + 2, y + 1]); } rayo = { p: p, v: 0 }; }
+function tocarPaisaje(x, y) {
+  var d = ahora(), min = d.getHours() * 60 + d.getMinutes(), c = datos(), esDia = min > (c ? c.sale : 380) && min < (c ? c.pone : 1065), i;
+  if (y >= 35) luces = !luces;
+  else if (y >= mGrande[x] - 3 && x > 30) for (i = 0; i < 26; i++) chispas.push({ x: 46 + Math.random() * 2 - 1, y: 18, vx: (Math.random() - .5) * .75, vy: -.5 - Math.random() * .6, v: 0 });
+  else if (y >= mGemelos[x] - 3 && x < 30) for (i = 0; i < 14; i++) humo.push({ x: 18 + Math.random() * 3, y: 25 - Math.random() * 4, v: Math.random() * 30 });
+  else if (cielo() === 'tormenta') lanzarRayo(x);
+  else if (esDia) for (i = 0; i < 6; i++) aves.push({ x: x - 4 - Math.abs(i - 2) * 3, y: y + (i - 2) * 1.6, f: i });
+  else fugaz = { x: x - 4, y: Math.max(1, y - 3) };
+}
+
+/* ================= 1. Clima ================= */
+var barraSel = -1;
+function sol(cx, cy, r, n) { for (var y = -r; y <= r; y++) for (var x = -r; x <= r; x++) if (x * x + y * y <= r * r + 1) px(cx + x, cy + y, [255, 204, 72]); for (var i = 0; i < 8; i++) { var a = i * Math.PI / 4, l = r + 2 + (Math.floor(n / 8) + i) % 2; px(cx + Math.cos(a) * l, cy + Math.sin(a) * l, [255, 160, 52]); } }
+function icono(k, x, y, n) {
+  var nube = function (ox, oy, c) { ['....####....', '..#######...', '.##########.', '############', '.##########.'].forEach(function (f, j) { for (var i = 0; i < 12; i++) if (f[i] === '#') px(ox + i, oy + j, j > 2 ? mezcla(c, [40, 52, 88], .3) : c); }); };
+  var c = [206, 214, 232], i;
+  if (k === 'despejado') return sol(x + 9, y + 8, 4, n);
+  if (k === 'nubes') { sol(x + 12, y + 5, 3, n); return nube(x + 1, y + 8, c); }
+  if (k === 'nublado') { nube(x + 6, y + 2, [120, 130, 156]); return nube(x + 1, y + 7, c); }
+  if (k === 'niebla') { for (i = 0; i < 5; i++) caja(x + 2 + (i + Math.floor(n / 14)) % 3, y + 2 + i * 3, 13, 1, i % 2 ? [120, 130, 156] : c); return; }
+  nube(x + 3, y + 1, k === 'tormenta' ? [130, 138, 172] : c);
+  if (k === 'nieve') for (i = 0; i < 6; i++) px(x + 4 + i * 2, y + 8 + (i * 3 + Math.floor(n / 6)) % 8, [235, 244, 255]);
+  else for (i = 0; i < (k === 'llovizna' ? 3 : 5); i++) { var q = (i * 5 + Math.floor(n / 2)) % 9; px(x + 4 + i * 2, y + 7 + q, [84, 156, 255]); if (k !== 'llovizna') px(x + 4 + i * 2, y + 8 + q, [84, 156, 255], .6); }
+  if (k === 'tormenta' && n % 30 < 12) [[9, 7], [8, 8], [7, 9], [8, 10], [9, 10], [8, 11], [7, 12], [6, 13]].forEach(function (p) { px(x + p[0], y + p[1], [255, 226, 84]); });
+}
+function calor(t) { var p = [[0, [96, 150, 255]], [12, [92, 206, 222]], [20, [118, 214, 126]], [26, [255, 206, 84]], [34, [255, 102, 66]]]; if (t <= 0) return p[0][1]; for (var i = 1; i < p.length; i++) if (t < p[i][0]) return mezcla(p[i - 1][1], p[i][1], (t - p[i - 1][0]) / (p[i][0] - p[i - 1][0])); return p[4][1]; }
+function caraClima(d, n) {
+  var c = datos(), k = cielo(), g = [164, 172, 192];
+  if (!c && !cfg.prueba) {
+    icono('nublado', 23, 5, n);
+    var m = errorClima ? 'SIN CONEXIÓN' : 'CARGANDO'; texto(m, Math.floor((W - ancho(m)) / 2), 26, g);
+    return franja(null, fecha(d), horaTexto(d.getHours() * 60 + d.getMinutes()), g, [255, 206, 92]);
+  }
+  icono(k, 2, 1, n);
+  if (c) { var t = String(Math.round(c.t)), w = anchoGrande(t, 3, 2), x0 = 61 - w - 4; grande(t, x0, 2, 3, 2, function (a, b) { px(a, b, calor(c.t)); }); [[1, 0], [0, 1], [2, 1], [1, 2]].forEach(function (q) { px(x0 + w + 1 + q[0], 2 + q[1], calor(c.t)); }); }
+  var hs = proximasHoras(), sel = hs[barraSel];
+  if (sel) { var hh = cfg.formato === '12' ? (sel.h % 12 || 12) + (sel.h < 12 ? 'AM' : 'PM') : dos(sel.h) + ':00'; texto(hh, 2, 20, [255, 255, 255]); texto(grados(sel.t), 25, 20, calor(sel.t)); if (sel.p) texto(sel.p + '%', 62 - ancho(sel.p + '%'), 20, [104, 170, 255]); }
+  else texto(NOMBRES[k], 2, 20, [232, 236, 246]);
+  if (hs.length) {
+    var mx = Math.max.apply(null, hs.map(function (q) { return q.t; })), mn = Math.min.apply(null, hs.map(function (q) { return q.t; }));
+    hs.forEach(function (q, i) {
+      var a = 3 + Math.round((q.t - mn) / Math.max(4, mx - mn) * 9), x = 2 + i * 5, on = barraSel < 0 || barraSel === i;
+      caja(x, 39 - a, 4, a, calor(q.t), on ? 1 : .35); if (q.p >= 40) caja(x, 39, 4, 1, [84, 156, 255]);
+    });
+  }
+  if (cfg.prueba) franja(null, 'PRUEBA', '', [255, 206, 92]);
+  else franja(null, 'MIN ' + grados(c.min), 'MAX ' + grados(c.max), calor(c.min), calor(c.max));
+}
+
+/* ================= 2. Reloj de pixeles sueltos ================= */
+var TEMAS = [[[255, 208, 92], [255, 84, 92]], [[96, 236, 214], [70, 112, 255]], [[190, 255, 120], [22, 170, 120]], [[255, 160, 220], [140, 84, 255]], [[255, 255, 255], [150, 176, 220]]];
+var granos = [], tReloj = '';
+function armar(t) {
+  tReloj = t; var casas = [], x = Math.floor((W - anchoGrande(t, 4, 2)) / 2);
+  for (var i = 0; i < t.length; i++) { if (t[i] === ':') { [9, 17].forEach(function (y) { for (var a = 0; a < 9; a++) casas.push([x + a % 3, y + Math.floor(a / 3)]); }); x += 6; } else { celdas(t[i], x, 6, 4, function (a, b) { casas.push([a, b]); }); x += 14; } }
+  while (granos.length > casas.length) granos.pop();
+  casas.forEach(function (c, i) { if (granos[i]) { granos[i].cx = c[0]; granos[i].cy = c[1]; } else granos.push({ x: c[0], y: -2 - Math.random() * 20, vx: 0, vy: 0, cx: c[0], cy: c[1] }); });
+}
+function caraReloj(d) {
+  var t = horaTexto(d.getHours() * 60 + d.getMinutes()); if (t !== tReloj) armar(t);
+  var T = TEMAS[cfg.color] || TEMAS[0], i, s = d.getSeconds();
+  for (i = 0; i < granos.length; i++) {
+    var g = granos[i];
+    g.vx = (g.vx + (g.cx - g.x) * .05) * .82; g.vy = (g.vy + (g.cy - g.y) * .05) * .82; g.x += g.vx; g.y += g.vy;
+    px(g.x, g.y, mezcla(T[0], T[1], lim((g.cx + g.cy * .6) / 76, 0, 1)));
+  }
+  for (i = 0; i < 60; i++) px(2 + i, 34, i <= s ? mezcla(T[0], T[1], i / 60) : [34, 38, 50]);
+  franja(null, fecha(d), cfg.formato === '12' ? (d.getHours() < 12 ? 'AM' : 'PM') : cfg.prueba ? '' : tempCorta(), [164, 172, 192], T[0]);
+}
+function empujar(x, y, f) { granos.forEach(function (g) { var a = g.x - x, b = g.y - y, r = Math.sqrt(a * a + b * b) + .5; if (r < 13) { var k = f * (1 - r / 13); g.vx += a / r * k; g.vy += b / r * k; } }); }
+
+/* ================= 3. Dibujo ================= */
+var TINTAS = [[255, 255, 255], [255, 72, 72], [255, 150, 48], [255, 222, 72], [72, 214, 104], [64, 208, 236], [82, 110, 255], [255, 110, 200]];
+var lienzo = (function () { var s = leer('dibujo', ''), a = []; for (var i = 0; i < W * PISO; i++) a.push(typeof s === 'string' && s[i] >= '1' && s[i] <= '8' ? +s[i] : 0); return a; })();
+var tinta = 1, previo = null;                 // tinta 0 = borrador
+function guardarDibujo() { guardar('dibujo', lienzo.join('')); }
+var HERR = { borrar: ['..###', '.#.##', '#..#.', '####.'], limpiar: ['#####', '.###.', '.###.', '.###.'], deshacer: ['.#...', '####.', '.#..#', '..##.'], menu: ['#####', '.....', '#####', '.....', '#####'] };
+function bitmap(m, x, y, c) { m.forEach(function (f, j) { for (var i = 0; i < f.length; i++) if (f[i] === '#') px(x + i, y + j, c); }); }
+function caraDibujo() {
+  var vacio = true, i;
+  for (i = 0; i < lienzo.length; i++) if (lienzo[i]) { vacio = false; px(i % W, Math.floor(i / W), TINTAS[lienzo[i] - 1]); }
+  if (vacio && !previo) texto('DIBUJA AQUÍ', Math.floor((W - ancho('DIBUJA AQUÍ')) / 2), 18, [96, 104, 124]);
+  caja(0, PISO, W, 7, [24, 27, 36]);
+  for (i = 0; i < 8; i++) { var on = tinta === i + 1; caja(i * 5, on ? PISO : PISO + 2, 5, on ? 7 : 5, TINTAS[i], on ? 1 : .72); }
+  if (tinta === 0) caja(40, PISO, 8, 7, [72, 80, 104]);
+  bitmap(HERR.borrar, 41, PISO + 2, [236, 238, 246]);
+  bitmap(previo ? HERR.deshacer : HERR.limpiar, 50, PISO + 2, [236, 238, 246]); bitmap(HERR.menu, 58, PISO + 1, [255, 206, 92]);
+}
+function trazo(a, b) {
+  var n = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y), 1);
+  for (var i = 0; i <= n; i++) { var x = Math.round(a.x + (b.x - a.x) * i / n), y = Math.round(a.y + (b.y - a.y) * i / n), g = tinta ? 1 : 3, o = tinta ? 0 : 1; for (var p = 0; p < g; p++) for (var q = 0; q < g; q++) { var X = x + p - o, Y = y + q - o; if (X >= 0 && Y >= 0 && X < W && Y < PISO) lienzo[Y * W + X] = tinta; } }
+}
+function herramienta(x) {
+  if (x < 40) tinta = Math.floor(x / 5) + 1;
+  else if (x < 48) tinta = 0;
+  else if (x < 56) { if (previo) { lienzo = previo; previo = null; } else { previo = lienzo; lienzo = previo.map(function () { return 0; }); } guardarDibujo(); }
+  else mostrarBarra();
+}
+
+/* ================= Toques ================= */
+var dedos = {};
+function punto(e) { var r = leds.getBoundingClientRect(); return { x: lim(Math.floor((e.clientX - r.left) / paso), 0, W - 1), y: lim(Math.floor((e.clientY - r.top) / paso), 0, H - 1) }; }
+function baja(id, p) {
+  dedos[id] = { ini: p, ult: p, movio: false, pinta: false };
+  if (cfg.cara === 3) { if (p.y >= PISO) herramienta(p.x); else { ocultarBarra(); previo = null; dedos[id].pinta = true; trazo(p, p); } }
+  if (cfg.cara === 2) empujar(p.x, p.y, 3.4);
+  if (cfg.cara === 1 && p.y >= 26 && p.y < PISO) barraSel = lim(Math.floor((p.x - 2) / 5), 0, 11);
+}
+function mueve(id, p) {
+  var t = dedos[id]; if (!t) return;
+  if (Math.abs(p.x - t.ini.x) + Math.abs(p.y - t.ini.y) > 2) t.movio = true;
+  if (cfg.cara === 3 && t.pinta) trazo(t.ult, p);
+  if (cfg.cara === 2) empujar(p.x, p.y, 1.5);
+  if (cfg.cara === 1 && t.ini.y >= 26) barraSel = lim(Math.floor((p.x - 2) / 5), 0, 11);
+  if (cfg.cara === 0 && t.movio) arrastre = (p.x - t.ini.x) * 20;
+  t.ult = p;
+}
+function sube(id) {
+  var t = dedos[id]; if (!t) return; delete dedos[id];
+  if (cfg.cara === 3) { if (t.pinta) guardarDibujo(); return; }
+  if (cfg.cara === 0) { arrastre = null; if (!t.movio) tocarPaisaje(t.ini.x, t.ini.y); }
+  if (cfg.cara === 1 && t.ini.y < 26) barraSel = -1;
+  if (!t.movio) mostrarBarra();
+}
+function toques(fn) { return function (e) { e.preventDefault(); for (var i = 0; i < e.changedTouches.length; i++) fn(e.changedTouches[i].identifier, punto(e.changedTouches[i])); }; }
+var activo = { passive: false };
+leds.addEventListener('touchstart', toques(baja), activo); leds.addEventListener('touchmove', toques(mueve), activo);
+leds.addEventListener('touchend', toques(sube), activo); leds.addEventListener('touchcancel', toques(sube), activo);
+leds.addEventListener('mousedown', function (e) { baja('m', punto(e)); });
+window.addEventListener('mousemove', function (e) { mueve('m', punto(e)); });
+window.addEventListener('mouseup', function () { sube('m'); });
+document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+
+/* ================= Menu ================= */
+var DIB = {
+  paisaje: ['.......##', '.......##', '..#......', '.###..#..', '.###.###.', '#########', '#########'],
+  clima: ['...###...', '.#######.', '#########', '.........', '.#..#..#.', '#..#..#..'],
+  reloj: ['..#####..', '.#..#..#.', '#...#...#', '#...###.#', '#.......#', '.#.....#.', '..#####..'],
+  dibujo: ['......##.', '.....####', '....####.', '...####..', '..####...', '..##.....', '.#.......'],
+  brillo: ['....#....', '.#.....#.', '...###...', '#..###..#', '...###...', '.#.....#.', '....#....'],
+  ajustes: ['.##......', '#########', '.##......', '.........', '......##.', '#########', '......##.']
+};
+var BRILLOS = [1, .7, .4, .18], botones = [], escondeBarra = null;
+function dibujarIcono(cv, m, c) { var g = cv.getContext('2d'); g.clearRect(0, 0, 72, 72); g.fillStyle = c; var o = Math.floor((9 - m.length) / 2); m.forEach(function (f, j) { for (var i = 0; i < 9; i++) if (f[i] === '#') g.fillRect(i * 8, (j + o) * 8, 7, 7); }); }
+[['paisaje', 'Paisaje'], ['clima', 'Clima'], ['reloj', 'Reloj'], ['dibujo', 'Dibujo'], ['brillo', 'Brillo'], ['ajustes', 'Ajustes']].forEach(function (q, i) {
+  var b = document.createElement('button'), cv = document.createElement('canvas'), s = document.createElement('span');
+  b.type = 'button'; cv.width = cv.height = 72; s.textContent = q[1]; b.appendChild(cv); b.appendChild(s); barra.appendChild(b); botones.push({ b: b, cv: cv, s: s, m: DIB[q[0]] });
+  b.addEventListener('click', function () {
+    if (i < 4) { cfg.cara = i; barraSel = -1; arrastre = null; granos = []; tReloj = ''; guardar('cara', i); }
+    else if (i === 4) { cfg.brillo = BRILLOS[(BRILLOS.indexOf(cfg.brillo) + 1) % 4]; guardar('brillo', cfg.brillo); }
+    else abrirAjustes();
+    pintarBarra(); if (i < 5) mostrarBarra();
+  });
+});
+function pintarBarra() { botones.forEach(function (o, i) { var on = i === cfg.cara; o.b.className = on ? 'activa' : ''; if (i < 4) o.b.setAttribute('aria-pressed', on); dibujarIcono(o.cv, o.m, on ? '#ffc65c' : '#c9cfde'); }); botones[4].s.textContent = 'Brillo ' + Math.round(cfg.brillo * 100) + '%'; }
+function mostrarBarra() { barra.className = 'visible'; clearTimeout(escondeBarra); escondeBarra = setTimeout(ocultarBarra, 5000); }
+function ocultarBarra() { barra.className = ''; }
+
+/* ================= Ajustes ================= */
+function pintarEstado() {
+  var d = datos(), h = d ? new Date(d.visto) : null;
+  $('estado').textContent = d ? cfg.lugar.n + ': ' + Math.round(d.t) + ' °C, actualizado a las ' + horaTexto(h.getHours() * 60 + h.getMinutes()) + (errorClima ? '. Sin conexión ahora; reintenta cada minuto.' : '.')
+    : cfg.lugar.n + ': ' + (errorClima ? 'no se pudo obtener el clima. Revisa la conexión; reintenta cada minuto.' : 'buscando el clima…');
+}
+function abrirAjustes() { ocultarBarra(); $('ciudad').value = cfg.lugar.n; $('formato').value = cfg.formato; $('noche').value = cfg.noche; $('prueba').value = cfg.prueba; $('resultados').innerHTML = ''; pintarEstado(); pintarColores(); $('ajustes').className = 'visible'; }
+$('cerrar').addEventListener('click', function () { document.activeElement.blur(); $('ajustes').className = ''; window.scrollTo(0, 0); });
+$('formato').addEventListener('change', function () { cfg.formato = this.value; guardar('formato', this.value); });
+$('noche').addEventListener('change', function () { cfg.noche = this.value; guardar('noche', this.value); });
+$('prueba').addEventListener('change', function () { cfg.prueba = this.value; });
+TEMAS.forEach(function (t, i) { var b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Color ' + (i + 1)); b.style.background = 'linear-gradient(90deg, rgb(' + t[0] + '), rgb(' + t[1] + '))'; b.addEventListener('click', function () { cfg.color = i; guardar('color', i); pintarColores(); }); $('colores').appendChild(b); });
+function pintarColores() { var b = $('colores').children; for (var i = 0; i < b.length; i++) b[i].className = i === cfg.color ? 'activa' : ''; }
+$('formCiudad').addEventListener('submit', function (e) {
+  e.preventDefault(); var q = $('ciudad').value.trim(), caja = $('resultados'); if (q.length < 2) return;
+  caja.innerHTML = ''; $('estado').textContent = 'Buscando "' + q + '"…';
+  var u = 'name=' + encodeURIComponent(q);
+  consultar('api/ciudad?' + u, 'https://geocoding-api.open-meteo.com/v1/search?' + u + '&count=5&language=es&format=json', function (j) { return j && typeof j === 'object' && !j.error; }, function (j) {
+    var r = j.results || []; $('estado').textContent = r.length ? 'Elige una:' : 'No encontré esa ciudad. Prueba solo con el nombre, sin país.';
+    r.forEach(function (c) { var b = document.createElement('button'); b.type = 'button'; b.className = 'boton'; b.textContent = [c.name, c.admin1, c.country].filter(Boolean).join(', '); b.addEventListener('click', function () { cfg.lugar = { n: c.name, lat: c.latitude, lon: c.longitude }; guardar('lugar', cfg.lugar); clima = null; errorClima = false; caja.innerHTML = ''; $('ciudad').value = c.name; pintarEstado(); cargarClima(); }); caja.appendChild(b); });
+  }, function () { $('estado').textContent = 'No se pudo buscar. Revisa la conexión e intenta otra vez.'; });
+});
+
+/* ================= Ciclo ================= */
+var cuadro = 0, ultimo = 0, CARAS = [paisaje, caraClima, caraReloj, caraDibujo];
+function ciclo(t) {
+  requestAnimationFrame(ciclo);
+  if (t - ultimo < (cfg.cara > 1 ? 32 : 62)) return;      // 15 cuadros por segundo; reloj y dibujo, 30
+  ultimo = t; cuadro++;
+  var d = ahora(), h = d.getHours();
+  limpiar(); CARAS[cfg.cara](d, cuadro);
+  mctx.putImageData(img, 0, 0); ctx.drawImage(mini, 0, 0, W, H, 0, 0, leds.width, leds.height);
+  var b = cfg.brillo; if (cfg.noche === '1' && (h >= 22 || h < 6)) b = Math.min(b, .4);
+  if (leds.style.opacity !== String(b)) leds.style.opacity = b;
+}
+(function () { var g = leer('clima', null); if (g && g.lugar === cfg.lugar.n) clima = g; })();
+window.addEventListener('resize', medir); window.addEventListener('orientationchange', function () { setTimeout(medir, 300); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden && (!clima || Date.now() - clima.visto > 15 * 60000)) cargarClima(); });
+medir(); pintarBarra(); mostrarBarra(); cargarClima(); requestAnimationFrame(ciclo);
+})();
+</script>
+</body>
+</html>
